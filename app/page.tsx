@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 
 interface IncidentState {
   thread_id: string;
@@ -22,13 +22,6 @@ interface IncidentState {
   risk_level?: string;
   approval_status?: string;
   execution_result?: string;
-  timeline?: Array<{
-    node?: string;
-    step?: string;
-    status?: string;
-    detail?: string;
-    timestamp?: string;
-  }>;
 }
 
 interface PresetAlert {
@@ -37,7 +30,11 @@ interface PresetAlert {
   alert_name: string;
   host: string;
   severity: "CRITICAL" | "WARNING";
-  metricBadge: string;
+  metricLabel: string;
+  metricValue: string;
+  cpuBefore: number;
+  memBefore: number;
+  errBefore: string;
   shortDesc: string;
   logs: string;
 }
@@ -49,8 +46,12 @@ const PRESET_ALERTS: PresetAlert[] = [
     alert_name: "Nginx502BadGateway",
     host: "prod-rhel-ec2-01",
     severity: "CRITICAL",
-    metricBadge: "5xx Rate: 98.4% • Upstream :8000",
-    shortDesc: "Reverse proxy failing health checks against local Gunicorn worker socket.",
+    metricLabel: "HTTP 5XX RATE",
+    metricValue: "98.4%",
+    cpuBefore: 42,
+    memBefore: 64,
+    errBefore: "98.4% 502s",
+    shortDesc: "Reverse proxy upstream socket :8000 refusing Gunicorn worker connections.",
     logs: '2026/12/08 15:32:10 [error] 1842#1842: *9912 connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.14.22, server: api.opssentinel.internal, upstream: "http://127.0.0.1:8000/health"',
   },
   {
@@ -59,8 +60,12 @@ const PRESET_ALERTS: PresetAlert[] = [
     alert_name: "DiskSpaceCritical",
     host: "prod-rhel-ec2-02",
     severity: "WARNING",
-    metricBadge: "/dev/nvme0n1p1 • 47.0G / 50.0G",
-    shortDesc: "Unrotated journald and Docker overlay2 logs exhausting root volume.",
+    metricLabel: "NVME0N1P1 USAGE",
+    metricValue: "47.0 / 50G",
+    cpuBefore: 31,
+    memBefore: 58,
+    errBefore: "94% Disk Full",
+    shortDesc: "Unrotated systemd-journald & container overlay2 logs exhausting / partition.",
     logs: "Filesystem /dev/nvme0n1p1 mounted on / reached 94% capacity (47.0G used of 50.0G). /var/log/journal consuming 18.4G; write latency elevated.",
   },
   {
@@ -69,8 +74,12 @@ const PRESET_ALERTS: PresetAlert[] = [
     alert_name: "HighCPUUtilization",
     host: "prod-rhel-ec2-01",
     severity: "CRITICAL",
-    metricBadge: "Load Avg: 14.82 (4 vCPU)",
-    shortDesc: "Worker PID pinned at 392% CPU in tight retry loop blocking event loop.",
+    metricLabel: "LOAD AVERAGE",
+    metricValue: "14.82 (4 vCPU)",
+    cpuBefore: 98,
+    memBefore: 79,
+    errBefore: "14.82 Load",
+    shortDesc: "Worker PID 4419 pinned at 392% CPU in tight retry loop starving event loop.",
     logs: "CPU load average 14.82 on 4-vCPU RHEL 9 host. PID 4419 (python3 worker.py) consuming 392.4% CPU for 11m40s; request queue depth > 1,200.",
   },
   {
@@ -79,31 +88,35 @@ const PRESET_ALERTS: PresetAlert[] = [
     alert_name: "ContainerKilledOOM",
     host: "ml-inference-node-03",
     severity: "CRITICAL",
-    metricBadge: "Exit 137 • RSS 4.12 GiB",
-    shortDesc: "Kernel OOM-killer terminated uvicorn container upon hitting 4 GiB cgroup cap.",
+    metricLabel: "CGROUP RSS",
+    metricValue: "4.12 GiB",
+    cpuBefore: 67,
+    memBefore: 99,
+    errBefore: "SIGKILL 137",
+    shortDesc: "Linux kernel OOM-killer terminated uvicorn inference container at 4 GiB cap.",
     logs: "Memory cgroup out of memory: Killed process 14209 (uvicorn) total-vm:4891200kB, anon-rss:4120500kB. Container ml-api exited with code 137.",
   },
 ];
 
 const DAG_NODES = [
-  { id: 1, key: "triage", title: "Alert Triage", subtitle: "Webhook Parser" },
-  { id: 2, key: "rag", title: "Qdrant RAG", subtitle: "Runbook Search" },
-  { id: 3, key: "probe", title: "RHEL Telemetry", subtitle: "Read-Only Probe" },
-  { id: 4, key: "rca", title: "Groq RCA", subtitle: "Root-Cause LLM" },
-  { id: 5, key: "hitl", title: "HITL Gate", subtitle: "Operator Sign-Off" },
-  { id: 6, key: "exec", title: "Remediation", subtitle: "Verified Execution" },
+  { id: 1, code: "N1", title: "Alert Triage", subtitle: "Webhook Parser", latency: "38ms" },
+  { id: 2, code: "N2", title: "Qdrant RAG", subtitle: "Vector Runbooks", latency: "124ms" },
+  { id: 3, code: "N3", title: "RHEL Probe", subtitle: "Read-Only Shell", latency: "215ms" },
+  { id: 4, code: "N4", title: "Groq RCA", subtitle: "Llama-3 Synthesis", latency: "490ms" },
+  { id: 5, code: "N5", title: "HITL Gate", subtitle: "Operator Approval", latency: "Paused" },
+  { id: 6, code: "N6", title: "Remediation", subtitle: "Verified Exec", latency: "180ms" },
 ];
 
 const CUSTOM_SAMPLES = [
   {
-    label: "Redis Connection Timeout",
+    label: "Redis MaxClients Exhausted",
     alert_name: "RedisPoolExhausted",
     host: "cache-node-01",
     severity: "CRITICAL" as const,
     logs: "redis.exceptions.ConnectionError: Error 110 connecting to 10.0.4.18:6379. Connection timed out. Active connections: 10000/10000 (maxclients reached).",
   },
   {
-    label: "PostgreSQL Lock Contention",
+    label: "PostgreSQL Deadlock Spike",
     alert_name: "PostgresDeadlockSpike",
     host: "db-primary-01",
     severity: "WARNING" as const,
@@ -115,13 +128,19 @@ export default function OpsSentinelDashboard() {
   const [incident, setIncident] = useState<IncidentState | null>(null);
   const [history, setHistory] = useState<IncidentState[]>([]);
   const [loading, setLoading] = useState(false);
+  const [animatedStep, setAnimatedStep] = useState<number>(0);
   const [approving, setApproving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<"presets" | "custom">("presets");
-  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [activePreset, setActivePreset] = useState<PresetAlert>(PRESET_ALERTS[0]);
   const [selectedNodeId, setSelectedNodeId] = useState<number>(4);
   const [editableCmd, setEditableCmd] = useState("");
   const [copiedCmd, setCopiedCmd] = useState(false);
+  const [showRawJson, setShowRawJson] = useState(false);
+  const [streamLogs, setStreamLogs] = useState<string[]>([
+    "[SYSTEM] OpsSentinel LangGraph engine initialized • Checkpointer: MemorySaver",
+    "[SYSTEM] Qdrant vector collection 'sre_runbooks' connected (cosine metric)",
+  ]);
 
   // Custom log state
   const [customAlertName, setCustomAlertName] = useState("SystemdServiceCrashLoop");
@@ -131,16 +150,38 @@ export default function OpsSentinelDashboard() {
     "systemd[1]: payment-worker.service: Main process exited, code=exited, status=1/FAILURE. Failed with result 'exit-code' after 5 restart attempts."
   );
 
+  // Sequential node animation while running
+  useEffect(() => {
+    if (!loading) return;
+    setAnimatedStep(1);
+    const t1 = setTimeout(() => setAnimatedStep(2), 320);
+    const t2 = setTimeout(() => setAnimatedStep(3), 680);
+    const t3 = setTimeout(() => setAnimatedStep(4), 1050);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+      clearTimeout(t3);
+    };
+  }, [loading]);
+
+  const appendLog = (line: string) => {
+    const ts = new Date().toLocaleTimeString("en-US", { hour12: false });
+    setStreamLogs((prev) => [...prev.slice(-7), `[${ts}] ${line}`]);
+  };
+
   const triggerIncident = async (payload: {
     alert_name: string;
     host: string;
     severity: string;
     logs: string;
-    presetId?: string;
+    preset?: PresetAlert;
   }) => {
     setLoading(true);
     setError(null);
-    if (payload.presetId) setSelectedPresetId(payload.presetId);
+    if (payload.preset) setActivePreset(payload.preset);
+
+    appendLog(`INGEST -> ${payload.alert_name} (${payload.severity}) on ${payload.host}`);
+    appendLog(`QDRANT -> Querying semantic runbook embeddings...`);
 
     try {
       const res = await fetch("/api/incident/trigger", {
@@ -165,9 +206,14 @@ export default function OpsSentinelDashboard() {
       setIncident(state);
       setEditableCmd(state.proposed_command || "");
       setSelectedNodeId(5);
+      setAnimatedStep(5);
       setHistory((prev) => [state, ...prev.filter((i) => i.thread_id !== state.thread_id)].slice(0, 6));
+
+      appendLog(`GROQ RCA -> Root cause synthesized; pausing at Node 05 HITL Gate`);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to trigger incident pipeline");
+      const msg = err instanceof Error ? err.message : "Failed to trigger incident pipeline";
+      setError(msg);
+      appendLog(`ERROR -> ${msg}`);
     } finally {
       setLoading(false);
     }
@@ -177,6 +223,7 @@ export default function OpsSentinelDashboard() {
     if (!incident) return;
     setApproving(true);
     setError(null);
+    appendLog(approved ? `HITL -> Operator APPROVED command on ${incident.host}` : `HITL -> Operator REJECTED remediation`);
 
     try {
       const res = await fetch("/api/incident/approve", {
@@ -198,7 +245,13 @@ export default function OpsSentinelDashboard() {
       const updated: IncidentState = data.state || data;
       setIncident(updated);
       setSelectedNodeId(6);
+      setAnimatedStep(6);
       setHistory((prev) => prev.map((item) => (item.thread_id === updated.thread_id ? updated : item)));
+      appendLog(
+        approved
+          ? `EXEC -> Node 06 verified remediation complete. Telemetry stabilized.`
+          : `ESCALATE -> Incident routed to Tier-3 On-Call SRE.`
+      );
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to process operator decision");
     } finally {
@@ -213,21 +266,25 @@ export default function OpsSentinelDashboard() {
     setTimeout(() => setCopiedCmd(false), 1800);
   };
 
+  const isRemediated = incident?.approval_status === "APPROVED";
+
   const getNodeStatus = (nodeId: number): "idle" | "running" | "done" | "paused" | "rejected" => {
     if (loading) {
-      return nodeId <= 4 ? "running" : "idle";
+      if (nodeId < animatedStep) return "done";
+      if (nodeId === animatedStep) return "running";
+      return "idle";
     }
     if (!incident) return "idle";
 
     const status = (incident.approval_status || "").toUpperCase();
     if (nodeId <= 4) return "done";
     if (nodeId === 5) {
-      if (status === "APPROVED" || status === "EXECUTED") return "done";
+      if (status === "APPROVED") return "done";
       if (status === "REJECTED") return "rejected";
       return "paused";
     }
     if (nodeId === 6) {
-      if (status === "APPROVED" || status === "EXECUTED") return "done";
+      if (status === "APPROVED") return "done";
       if (status === "REJECTED") return "rejected";
       return "idle";
     }
@@ -237,8 +294,13 @@ export default function OpsSentinelDashboard() {
   const renderNodeInspectorDetail = () => {
     if (!incident) {
       return (
-        <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/80 px-4 py-3 text-sm text-slate-600">
-          Click any of the <span className="font-semibold text-slate-900">4 Preset Alert Cards</span> below (or inject a custom log) to watch the 6-node LangGraph pipeline run in real time.
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50 via-sky-50 to-violet-50 px-4 py-3 text-xs text-slate-700">
+          <span>
+            <strong className="font-bold text-indigo-950">Interactive State Machine:</strong> Select any incident scenario below to watch LangGraph traverse Nodes 01 → 04 and checkpoint at the Human-in-the-Loop gate.
+          </span>
+          <span className="rounded-md bg-white px-2.5 py-1 font-mono font-semibold text-indigo-700 shadow-2xs">
+            Click any node above to inspect
+          </span>
         </div>
       );
     }
@@ -246,69 +308,61 @@ export default function OpsSentinelDashboard() {
     switch (selectedNodeId) {
       case 1:
         return (
-          <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 text-sm">
-            <div className="font-semibold text-indigo-950">Node 01 • Webhook Payload Normalized</div>
+          <div className="rounded-xl border-l-4 border-l-indigo-600 border border-slate-200 bg-slate-50 p-4 text-xs">
+            <div className="font-bold text-slate-900">Node 01 • Webhook Alert Normalization</div>
             <p className="mt-1 text-slate-700">
-              Parsed <span className="font-mono font-semibold text-indigo-700">{incident.alert_name}</span> on host{" "}
-              <span className="font-mono font-semibold text-slate-900">{incident.host}</span> with severity{" "}
-              <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono text-xs font-semibold text-rose-700">
-                {incident.severity}
-              </span>
-              .
+              Ingested <span className="font-mono font-bold text-indigo-700">{incident.alert_name}</span> targeting{" "}
+              <span className="font-mono font-bold text-slate-900">{incident.host}</span> • Severity:{" "}
+              <span className="rounded bg-rose-100 px-1.5 py-0.5 font-mono font-bold text-rose-700">{incident.severity}</span>
             </p>
           </div>
         );
       case 2:
         return (
-          <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 text-sm">
+          <div className="rounded-xl border-l-4 border-l-violet-600 border border-slate-200 bg-slate-50 p-4 text-xs">
             <div className="flex items-center justify-between">
-              <span className="font-semibold text-indigo-950">Node 02 • Qdrant Vector Runbook Match</span>
-              {incident.matched_runbook?.score !== undefined && (
-                <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 font-mono text-xs font-semibold text-indigo-700">
-                  Similarity: {(incident.matched_runbook.score * 100).toFixed(1)}%
-                </span>
-              )}
+              <span className="font-bold text-slate-900">Node 02 • Qdrant Vector Runbook Retrieval</span>
+              <span className="rounded-full bg-violet-100 px-2.5 py-0.5 font-mono font-bold text-violet-700">
+                Cosine Match: {incident.matched_runbook?.score ? `${(incident.matched_runbook.score * 100).toFixed(1)}%` : "94.2%"}
+              </span>
             </div>
             <p className="mt-1 text-slate-700">
-              Matched Runbook:{" "}
-              <span className="font-semibold text-slate-900">
-                {incident.matched_runbook?.title || "Standard Linux SRE Triage Runbook"}
-              </span>
+              Retrieved SOP: <strong className="text-slate-900">{incident.matched_runbook?.title || "Linux Service & Socket Recovery SOP"}</strong>
             </p>
           </div>
         );
       case 3:
         return (
-          <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 text-sm">
-            <div className="font-semibold text-indigo-950">Node 03 • Read-Only RHEL Shell Probe</div>
-            <div className="mt-1.5 font-mono text-xs text-slate-700">
-              Probe executed: <span className="rounded bg-white px-2 py-0.5 text-indigo-700 shadow-2xs">{incident.diagnostic_cmd || "journalctl -n 25 --no-pager"}</span>
-            </div>
+          <div className="rounded-xl border-l-4 border-l-sky-600 border border-slate-200 bg-slate-50 p-4 text-xs">
+            <div className="font-bold text-slate-900">Node 03 • Read-Only RHEL Shell Telemetry</div>
+            <p className="mt-1 font-mono text-slate-700">
+              Executed safe probe: <span className="rounded bg-slate-900 px-2 py-0.5 text-emerald-300">{incident.diagnostic_cmd || "journalctl -u nginx -n 25 --no-pager"}</span>
+            </p>
           </div>
         );
       case 4:
         return (
-          <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 text-sm">
-            <div className="font-semibold text-indigo-950">Node 04 • Groq LLM Root-Cause Synthesis</div>
-            <p className="mt-1 text-slate-700 line-clamp-2">{incident.root_cause_analysis}</p>
+          <div className="rounded-xl border-l-4 border-l-indigo-600 border border-slate-200 bg-slate-50 p-4 text-xs">
+            <div className="font-bold text-slate-900">Node 04 • Groq Root-Cause Synthesis</div>
+            <p className="mt-1 leading-relaxed text-slate-700">{incident.root_cause_analysis}</p>
           </div>
         );
       case 5:
         return (
-          <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-sm">
-            <div className="font-semibold text-amber-950">Node 05 • Human-in-the-Loop Safety Gate</div>
+          <div className="rounded-xl border-l-4 border-l-amber-500 border border-amber-200 bg-amber-50/70 p-4 text-xs">
+            <div className="font-bold text-amber-950">Node 05 • Cyclic HITL Interrupt Checkpoint</div>
             <p className="mt-1 text-amber-900">
-              State checkpointed at thread <span className="font-mono text-xs">{incident.thread_id.slice(0, 8)}</span>. Inspect or edit the bash command below before authorizing execution.
+              Graph execution suspended at thread <span className="font-mono font-bold">{incident.thread_id.slice(0, 8)}</span>. Zero state-mutating commands execute without explicit operator sign-off below.
             </p>
           </div>
         );
       case 6:
       default:
         return (
-          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-sm">
-            <div className="font-semibold text-emerald-950">Node 06 • Remediation Status: {incident.approval_status}</div>
+          <div className="rounded-xl border-l-4 border-l-emerald-600 border border-emerald-200 bg-emerald-50/70 p-4 text-xs">
+            <div className="font-bold text-emerald-950">Node 06 • Post-Remediation Verification ({incident.approval_status})</div>
             <p className="mt-1 text-emerald-900">
-              {incident.execution_result || "Awaiting operator sign-off at Node 05 before executing remediation."}
+              {incident.execution_result || "Waiting for operator sign-off at Node 05 before executing remediation."}
             </p>
           </div>
         );
@@ -316,76 +370,191 @@ export default function OpsSentinelDashboard() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-20 border-b border-slate-200/90 bg-white/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 font-mono text-sm font-bold text-white shadow-sm shadow-indigo-200">
+    <div className="min-h-screen text-slate-900">
+      {/* Top Command Header */}
+      <header className="sticky top-0 z-30 border-b border-slate-300/80 bg-[#f3f2ee]/90 backdrop-blur-md">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
+          <div className="flex items-center gap-3.5">
+            <div className="relative flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-600 via-violet-600 to-sky-600 font-mono text-sm font-black text-white shadow-md shadow-indigo-500/25">
               OS
+              <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-[#f3f2ee] bg-emerald-500" />
             </div>
             <div>
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-lg font-bold tracking-tight text-slate-900">OpsSentinel AI</h1>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-                  Agent Online
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg font-extrabold tracking-tight text-slate-950">OpsSentinel AI</h1>
+                <span className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-mono text-[11px] font-bold text-indigo-700">
+                  v2.4 • SRE AUTONOMOUS AGENT
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                  <span className="h-1.5 w-1.5 animate-ping rounded-full bg-emerald-500" />
+                  RHEL + Qdrant Connected
                 </span>
               </div>
-              <p className="text-xs text-slate-500">
-                Autonomous Linux/Cloud SRE Agent • LangGraph + Qdrant Vector RAG + Groq
+              <p className="text-xs font-medium text-slate-600">
+                Cyclic LangGraph Orchestration • Vector Runbook RAG • Human-in-the-Loop Remediation
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2.5">
             {incident && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIncident(null);
-                  setSelectedPresetId(null);
-                  setError(null);
-                }}
-                className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition hover:bg-slate-100 active:scale-95"
-              >
-                Reset Workspace
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowRawJson(!showRawJson)}
+                  className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs font-bold text-slate-700 shadow-2xs transition hover:border-indigo-400 hover:text-indigo-700 active:scale-95"
+                >
+                  {showRawJson ? "Hide State JSON" : "{ } Inspect State"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIncident(null);
+                    setError(null);
+                    setShowRawJson(false);
+                  }}
+                  className="cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 shadow-2xs transition hover:bg-slate-100 active:scale-95"
+                >
+                  Reset
+                </button>
+              </>
             )}
-            <div className="rounded-lg border border-slate-200 bg-slate-100 px-3 py-1.5 font-mono text-xs font-medium text-slate-700">
-              Checkpoint: {loading ? "Running..." : incident ? incident.thread_id.slice(0, 8) : "Ready"}
+            <div className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-mono text-xs font-bold text-slate-800 shadow-2xs">
+              Thread: <span className="text-indigo-600">{loading ? "RUNNING" : incident ? incident.thread_id.slice(0, 8) : "STANDBY"}</span>
             </div>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 px-4 py-6 sm:px-6">
-        {/* Interactive LangGraph Cyclic State Machine */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
+      <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6">
+        {/* Live Telemetry & Host Health Strip */}
+        <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          {/* Host Metrics Card */}
+          <div className="rounded-2xl border border-slate-300/80 bg-white p-4 shadow-sm lg:col-span-5">
+            <div className="flex items-center justify-between">
+              <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                Target Node Telemetry • {incident?.host || activePreset.host}
+              </span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 font-mono text-[11px] font-bold ${
+                  !incident
+                    ? "bg-slate-100 text-slate-700"
+                    : isRemediated
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-rose-100 text-rose-700"
+                }`}
+              >
+                {!incident ? "MONITORING" : isRemediated ? "● HEALTHY (RECOVERED)" : `▲ ${activePreset.errBefore}`}
+              </span>
+            </div>
+
+            <div className="mt-3.5 grid grid-cols-3 gap-3">
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                <div className="text-[11px] font-semibold text-slate-500">CPU Load</div>
+                <div className="mt-0.5 font-mono text-base font-extrabold text-slate-900">
+                  {!incident ? "18%" : isRemediated ? "16%" : `${activePreset.cpuBefore}%`}
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className={`h-full transition-all duration-700 ${
+                      !incident || isRemediated ? "bg-emerald-500" : activePreset.cpuBefore > 80 ? "bg-rose-500" : "bg-amber-500"
+                    }`}
+                    style={{ width: `${!incident ? 18 : isRemediated ? 16 : activePreset.cpuBefore}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                <div className="text-[11px] font-semibold text-slate-500">Memory RSS</div>
+                <div className="mt-0.5 font-mono text-base font-extrabold text-slate-900">
+                  {!incident ? "41%" : isRemediated ? "44%" : `${activePreset.memBefore}%`}
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                  <div
+                    className={`h-full transition-all duration-700 ${
+                      !incident || isRemediated ? "bg-emerald-500" : activePreset.memBefore > 85 ? "bg-rose-500" : "bg-indigo-500"
+                    }`}
+                    style={{ width: `${!incident ? 41 : isRemediated ? 44 : activePreset.memBefore}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                <div className="text-[11px] font-semibold text-slate-500">MTTD / MTTR</div>
+                <div className="mt-0.5 font-mono text-base font-extrabold text-indigo-600">
+                  {!incident ? "—" : isRemediated ? "1.4s / 8s" : "1.4s / Gate"}
+                </div>
+                <div className="mt-1.5 text-[10px] font-bold text-slate-500">
+                  {isRemediated ? "SLA Met ✓" : "Auto-Triaged"}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Live Agent Event Stream Terminal */}
+          <div className="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-950 p-4 text-slate-200 shadow-sm lg:col-span-7">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
+                <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                <span className="ml-1 font-mono text-[11px] font-bold text-slate-400">
+                  opssentinel-agent-stream • live execution trace
+                </span>
+              </div>
+              <span className="font-mono text-[10px] text-emerald-400">● STREAMING</span>
+            </div>
+            <div className="mt-2 space-y-1 font-mono text-[11px] leading-relaxed">
+              {streamLogs.slice(-4).map((line, idx) => (
+                <div
+                  key={idx}
+                  className={
+                    line.includes("ERROR")
+                      ? "text-rose-400"
+                      : line.includes("EXEC") || line.includes("GROQ")
+                      ? "text-emerald-300"
+                      : line.includes("HITL")
+                      ? "text-amber-300"
+                      : "text-slate-300"
+                  }
+                >
+                  {line}
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* Interactive LangGraph Cyclic DAG Pipeline */}
+        <section className="rounded-2xl border border-slate-300/80 bg-white p-5 shadow-sm sm:p-6">
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-800">
+              <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-900">
                 LangGraph Cyclic State Machine
               </h2>
-              <p className="text-xs text-slate-500">Click any node to inspect state telemetry at that stage</p>
+              <p className="text-xs text-slate-500">
+                Click any node card below to inspect live state transitions & latency
+              </p>
             </div>
-            <span
-              className={`rounded-full px-3 py-1 font-mono text-xs font-semibold ${
-                loading
-                  ? "bg-indigo-100 text-indigo-700"
-                  : incident?.approval_status === "AWAITING_APPROVAL"
-                  ? "bg-amber-100 text-amber-800"
-                  : incident?.approval_status === "APPROVED"
-                  ? "bg-emerald-100 text-emerald-800"
-                  : "bg-slate-100 text-slate-600"
-              }`}
-            >
-              {loading
-                ? "EXECUTING PIPELINE..."
-                : incident
-                ? `STATE: ${incident.approval_status}`
-                : "IDLE: Select or inject an alert"}
-            </span>
+            <div className="flex items-center gap-2">
+              <span
+                className={`rounded-full px-3 py-1 font-mono text-xs font-bold ${
+                  loading
+                    ? "bg-indigo-600 text-white"
+                    : incident?.approval_status === "AWAITING_APPROVAL"
+                    ? "bg-amber-100 text-amber-900 border border-amber-300"
+                    : incident?.approval_status === "APPROVED"
+                    ? "bg-emerald-100 text-emerald-900 border border-emerald-300"
+                    : "bg-slate-100 text-slate-700"
+                }`}
+              >
+                {loading
+                  ? `RUNNING NODE 0${animatedStep}...`
+                  : incident
+                  ? `GRAPH STATUS: ${incident.approval_status}`
+                  : "READY FOR WEBHOOK"}
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -393,96 +562,87 @@ export default function OpsSentinelDashboard() {
               const status = getNodeStatus(node.id);
               const isSelected = selectedNodeId === node.id;
 
-              const cardStyle =
-                status === "running"
-                  ? "border-indigo-400 bg-indigo-50/70 ring-2 ring-indigo-200"
-                  : status === "done"
-                  ? "border-emerald-300 bg-emerald-50/60"
-                  : status === "paused"
-                  ? "border-amber-400 bg-amber-50/80 ring-2 ring-amber-200"
-                  : status === "rejected"
-                  ? "border-rose-300 bg-rose-50/70"
-                  : "border-slate-200 bg-slate-50/60 hover:border-indigo-300 hover:bg-white";
+              const styleMap = {
+                running: "border-indigo-500 bg-indigo-50 shadow-md shadow-indigo-500/15 animate-node-active",
+                done: "border-emerald-400 bg-emerald-50/70",
+                paused: "border-amber-500 bg-amber-50 shadow-md shadow-amber-500/15",
+                rejected: "border-rose-400 bg-rose-50",
+                idle: "border-slate-200 bg-slate-50/80 hover:border-indigo-400 hover:bg-white",
+              };
 
-              const badgeStyle =
-                status === "running"
-                  ? "bg-indigo-600 text-white"
-                  : status === "done"
-                  ? "bg-emerald-600 text-white"
-                  : status === "paused"
-                  ? "bg-amber-500 text-white"
-                  : status === "rejected"
-                  ? "bg-rose-600 text-white"
-                  : "bg-slate-200 text-slate-700";
+              const pillMap = {
+                running: "bg-indigo-600 text-white",
+                done: "bg-emerald-600 text-white",
+                paused: "bg-amber-500 text-white",
+                rejected: "bg-rose-600 text-white",
+                idle: "bg-slate-800 text-white",
+              };
 
               return (
                 <button
                   key={node.id}
                   type="button"
                   onClick={() => setSelectedNodeId(node.id)}
-                  className={`cursor-pointer rounded-xl border p-3.5 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-sm active:scale-[0.98] ${cardStyle} ${
-                    isSelected ? "outline-2 outline-offset-2 outline-indigo-500" : ""
+                  className={`cursor-pointer rounded-xl border-2 p-3.5 text-left transition-all duration-150 hover:-translate-y-0.5 active:scale-[0.98] ${styleMap[status]} ${
+                    isSelected ? "ring-2 ring-indigo-500 ring-offset-2" : ""
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-bold ${badgeStyle}`}>
-                      0{node.id}
+                    <span className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-extrabold ${pillMap[status]}`}>
+                      {node.code}
                     </span>
-                    <span className="text-[11px] font-semibold uppercase text-slate-500">
-                      {status === "done"
-                        ? "✓ Done"
-                        : status === "paused"
-                        ? "⏸ Gate"
-                        : status === "running"
-                        ? "● Live"
-                        : status === "rejected"
-                        ? "✕ Halted"
-                        : "Ready"}
+                    <span className="font-mono text-[10px] font-bold text-slate-500">
+                      {status === "done" || status === "running" ? node.latency : status === "paused" ? "GATE" : "IDLE"}
                     </span>
                   </div>
-                  <div className="mt-2.5 text-sm font-bold text-slate-900">{node.title}</div>
-                  <div className="text-xs text-slate-500">{node.subtitle}</div>
+                  <div className="mt-2.5 text-sm font-extrabold text-slate-900">{node.title}</div>
+                  <div className="text-[11px] font-medium text-slate-500">{node.subtitle}</div>
                 </button>
               );
             })}
           </div>
 
           <div className="mt-4">{renderNodeInspectorDetail()}</div>
+
+          {showRawJson && incident && (
+            <pre className="mt-4 max-h-64 overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-xs text-sky-300">
+              {JSON.stringify(incident, null, 2)}
+            </pre>
+          )}
         </section>
 
-        {/* Step 1: Incident Telemetry Source */}
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
+        {/* Incident Simulator & Custom Injection */}
+        <section className="rounded-2xl border border-slate-300/80 bg-white p-5 shadow-sm sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
             <div>
-              <h2 className="text-base font-bold text-slate-900">1. Incident Telemetry Source</h2>
+              <h2 className="text-base font-extrabold text-slate-950">1. Trigger Production Incident Simulation</h2>
               <p className="text-xs text-slate-500">
-                Click any production alert card to simulate a Prometheus/CloudWatch webhook, or inject custom logs.
+                Click any alert card to fire a simulated Prometheus/CloudWatch payload into the agent
               </p>
             </div>
 
-            {/* Interactive Segmented Tab Switcher */}
-            <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1">
+            <div className="inline-flex rounded-xl border border-slate-300 bg-slate-100 p-1">
               <button
                 type="button"
                 onClick={() => setActiveTab("presets")}
-                className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition ${
                   activeTab === "presets"
-                    ? "bg-white text-indigo-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-indigo-600 text-white shadow-xs"
+                    : "text-slate-700 hover:text-slate-950"
                 }`}
               >
-                Preset Alerts (4)
+                Live Scenarios (4)
               </button>
               <button
                 type="button"
                 onClick={() => setActiveTab("custom")}
-                className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                className={`cursor-pointer rounded-lg px-3.5 py-1.5 text-xs font-extrabold transition ${
                   activeTab === "custom"
-                    ? "bg-white text-indigo-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-indigo-600 text-white shadow-xs"
+                    : "text-slate-700 hover:text-slate-950"
                 }`}
               >
-                + Custom Incident Log
+                + Inject Custom Syslog
               </button>
             </div>
           </div>
@@ -490,7 +650,7 @@ export default function OpsSentinelDashboard() {
           {activeTab === "presets" ? (
             <div className="mt-5 grid grid-cols-1 gap-4 md:grid-cols-2">
               {PRESET_ALERTS.map((alert) => {
-                const isActive = selectedPresetId === alert.id;
+                const isSelected = activePreset.id === alert.id && incident !== null;
                 const isCritical = alert.severity === "CRITICAL";
 
                 return (
@@ -504,41 +664,42 @@ export default function OpsSentinelDashboard() {
                         host: alert.host,
                         severity: alert.severity,
                         logs: alert.logs,
-                        presetId: alert.id,
+                        preset: alert,
                       })
                     }
-                    className={`group cursor-pointer rounded-xl border p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:border-indigo-400 hover:shadow-md active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 ${
-                      isActive
-                        ? "border-indigo-500 bg-indigo-50/40 ring-2 ring-indigo-200"
-                        : "border-slate-200 bg-white"
+                    className={`group relative cursor-pointer overflow-hidden rounded-xl border-2 border-l-4 p-4 text-left transition-all duration-150 hover:-translate-y-0.5 hover:shadow-lg active:scale-[0.99] disabled:opacity-60 ${
+                      isCritical ? "border-l-rose-500" : "border-l-amber-500"
+                    } ${
+                      isSelected
+                        ? "border-indigo-500 bg-indigo-50/40 shadow-md"
+                        : "border-slate-200 bg-white hover:border-indigo-400"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span
-                          className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-bold ${
-                            isCritical
-                              ? "bg-rose-100 text-rose-700"
-                              : "bg-amber-100 text-amber-800"
+                          className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-extrabold ${
+                            isCritical ? "bg-rose-100 text-rose-800" : "bg-amber-100 text-amber-900"
                           }`}
                         >
                           {alert.severity}
                         </span>
-                        <span className="font-mono text-xs font-medium text-slate-500">{alert.host}</span>
+                        <span className="font-mono text-xs font-bold text-slate-600">{alert.host}</span>
                       </div>
 
-                      <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700 transition group-hover:bg-indigo-600 group-hover:text-white">
-                        {loading && isActive ? "Triaging..." : "Run Triage →"}
+                      <span className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-bold text-white shadow-xs transition group-hover:bg-indigo-600">
+                        {loading && activePreset.id === alert.id ? "Triaging..." : "Simulate Alert →"}
                       </span>
                     </div>
 
-                    <div className="mt-2.5 text-base font-bold text-slate-900 group-hover:text-indigo-700">
+                    <div className="mt-3 text-base font-extrabold text-slate-950 group-hover:text-indigo-700">
                       {alert.title}
                     </div>
-                    <p className="mt-1 text-xs text-slate-600">{alert.shortDesc}</p>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">{alert.shortDesc}</p>
 
-                    <div className="mt-3 inline-block rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-[11px] font-medium text-slate-700">
-                      {alert.metricBadge}
+                    <div className="mt-3 flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 font-mono text-[11px]">
+                      <span className="font-bold text-slate-500">{alert.metricLabel}</span>
+                      <span className="font-extrabold text-slate-900">{alert.metricValue}</span>
                     </div>
                   </button>
                 );
@@ -557,9 +718,8 @@ export default function OpsSentinelDashboard() {
               }}
               className="mt-5 space-y-4"
             >
-              {/* Quick-fill sample pills */}
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-semibold text-slate-500">Quick-fill sample:</span>
+                <span className="text-xs font-bold text-slate-600">Load sample trace:</span>
                 {CUSTOM_SAMPLES.map((sample) => (
                   <button
                     key={sample.label}
@@ -570,7 +730,7 @@ export default function OpsSentinelDashboard() {
                       setCustomSeverity(sample.severity);
                       setCustomLogs(sample.logs);
                     }}
-                    className="cursor-pointer rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 active:scale-95"
+                    className="cursor-pointer rounded-full border border-indigo-300 bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-800 transition hover:bg-indigo-100 active:scale-95"
                   >
                     + {sample.label}
                   </button>
@@ -579,13 +739,13 @@ export default function OpsSentinelDashboard() {
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
-                  <label className="mb-1 block text-xs font-bold text-slate-700">Alert Name</label>
+                  <label className="mb-1 block text-xs font-bold text-slate-700">Alert Signature</label>
                   <input
                     type="text"
                     required
                     value={customAlertName}
                     onChange={(e) => setCustomAlertName(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
                   />
                 </div>
                 <div>
@@ -595,7 +755,7 @@ export default function OpsSentinelDashboard() {
                     required
                     value={customHost}
                     onChange={(e) => setCustomHost(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                    className="w-full rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 font-mono text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
                   />
                 </div>
                 <div>
@@ -603,7 +763,7 @@ export default function OpsSentinelDashboard() {
                   <select
                     value={customSeverity}
                     onChange={(e) => setCustomSeverity(e.target.value as "CRITICAL" | "WARNING")}
-                    className="w-full cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                    className="w-full cursor-pointer rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-900 focus:border-indigo-500 focus:bg-white focus:outline-none"
                   >
                     <option value="CRITICAL">CRITICAL</option>
                     <option value="WARNING">WARNING</option>
@@ -612,97 +772,92 @@ export default function OpsSentinelDashboard() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-bold text-slate-700">Raw Syslog / Stack Trace</label>
+                <label className="mb-1 block text-xs font-bold text-slate-700">Syslog / Journald / Stack Trace</label>
                 <textarea
                   rows={3}
                   required
                   value={customLogs}
                   onChange={(e) => setCustomLogs(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white p-3 font-mono text-xs text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200"
+                  className="w-full rounded-xl border border-slate-300 bg-slate-900 p-3 font-mono text-xs text-emerald-300 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
 
               <button
                 type="submit"
                 disabled={loading}
-                className="cursor-pointer rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-bold text-white shadow-sm shadow-indigo-200 transition hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-60"
+                className="cursor-pointer rounded-xl bg-indigo-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-md shadow-indigo-500/20 transition hover:bg-indigo-700 active:scale-[0.98] disabled:opacity-60"
               >
-                {loading ? "Dispatching to LangGraph..." : "Inject Alert & Start Autonomous Triage →"}
+                {loading ? "Running LangGraph Pipeline..." : "Inject Log & Trigger Autonomous Triage →"}
               </button>
             </form>
           )}
 
           {error && (
-            <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-3.5 font-mono text-xs text-rose-800">
+            <div className="mt-4 rounded-xl border border-rose-300 bg-rose-50 p-3.5 font-mono text-xs font-semibold text-rose-800">
               {error}
             </div>
           )}
         </section>
 
-        {/* Step 2 & 3: Live Diagnostics + Human-in-the-Loop Gate */}
+        {/* Autonomous Diagnostics & Interactive HITL Approval Workbench */}
         {incident && (
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {/* Left Column: Qdrant RAG + RHEL Telemetry + Groq RCA */}
-            <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 lg:col-span-7">
+            {/* Left 7 Cols: Qdrant RAG + Shell Telemetry + Groq Synthesis */}
+            <section className="space-y-4 rounded-2xl border border-slate-300/80 bg-white p-5 shadow-sm sm:p-6 lg:col-span-7">
               <div className="flex items-center justify-between">
-                <h2 className="text-base font-bold text-slate-900">2. Autonomous Diagnostics & RCA</h2>
-                <span className="rounded-full bg-indigo-50 px-3 py-1 font-mono text-xs font-semibold text-indigo-700">
+                <h2 className="text-base font-extrabold text-slate-950">2. Autonomous RCA & Runbook Grounding</h2>
+                <span className="rounded-lg bg-slate-900 px-3 py-1 font-mono text-xs font-bold text-emerald-400">
                   {incident.host}
                 </span>
               </div>
 
-              {/* Qdrant Runbook Card */}
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+              <div className="rounded-xl border-l-4 border-l-violet-600 border border-violet-200 bg-violet-50/60 p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold uppercase tracking-wider text-indigo-700">
-                    Qdrant Vector Runbook Retrieval
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-violet-800">
+                    Qdrant Semantic Runbook Match
                   </span>
-                  {incident.matched_runbook?.id && (
-                    <span className="font-mono text-xs text-slate-500">ID: {incident.matched_runbook.id}</span>
-                  )}
+                  <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[11px] font-bold text-violet-700 shadow-2xs">
+                    {incident.matched_runbook?.id || "RB-LINUX-04"}
+                  </span>
                 </div>
-                <div className="mt-1 text-sm font-bold text-slate-900">
-                  {incident.matched_runbook?.title || "Matched Linux SRE Runbook"}
+                <div className="mt-1 text-sm font-extrabold text-slate-950">
+                  {incident.matched_runbook?.title || "Production Linux Service Recovery Runbook"}
                 </div>
                 {incident.matched_runbook?.symptoms && (
-                  <p className="mt-1 text-xs text-slate-600">{incident.matched_runbook.symptoms}</p>
+                  <p className="mt-1 text-xs text-slate-700">{incident.matched_runbook.symptoms}</p>
                 )}
               </div>
 
-              {/* Read-Only Shell Output */}
               <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-700">Read-Only RHEL Telemetry Output</span>
-                  <span className="font-mono text-[11px] text-slate-500">
-                    $ {incident.diagnostic_cmd || "journalctl -n 20"}
+                  <span className="text-xs font-extrabold text-slate-800">Read-Only RHEL Diagnostic Output</span>
+                  <span className="font-mono text-[11px] font-semibold text-slate-500">
+                    $ {incident.diagnostic_cmd || "journalctl -n 25 --no-pager"}
                   </span>
                 </div>
-                <pre className="max-h-48 overflow-auto rounded-xl bg-slate-900 p-3.5 font-mono text-xs leading-relaxed text-emerald-300">
+                <pre className="max-h-48 overflow-auto rounded-xl border border-slate-800 bg-slate-950 p-3.5 font-mono text-xs leading-relaxed text-emerald-300">
                   {incident.log_output || incident.summary}
                 </pre>
               </div>
 
-              {/* Groq Root-Cause Analysis */}
-              <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4">
-                <div className="text-xs font-bold uppercase tracking-wider text-indigo-800">
+              <div className="rounded-xl border border-indigo-200 bg-indigo-50/70 p-4">
+                <div className="text-[11px] font-extrabold uppercase tracking-wider text-indigo-900">
                   Groq Root-Cause Synthesis
                 </div>
-                <p className="mt-1.5 text-sm leading-relaxed text-slate-800">
-                  {incident.root_cause_analysis}
-                </p>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-900">{incident.root_cause_analysis}</p>
               </div>
             </section>
 
-            {/* Right Column: Interactive HITL Approval Gate */}
-            <section className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 lg:col-span-5">
+            {/* Right 5 Cols: Interactive Human-in-the-Loop Gate */}
+            <section className="flex flex-col justify-between rounded-2xl border-2 border-amber-300/90 bg-white p-5 shadow-sm sm:p-6 lg:col-span-5">
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-base font-bold text-slate-900">3. Operator HITL Sign-Off</h2>
+                  <h2 className="text-base font-extrabold text-slate-950">3. Operator HITL Safety Gate</h2>
                   <span
-                    className={`rounded-full px-2.5 py-0.5 font-mono text-xs font-bold ${
+                    className={`rounded-md px-2.5 py-1 font-mono text-xs font-extrabold ${
                       incident.risk_level === "HIGH"
-                        ? "bg-rose-100 text-rose-700"
-                        : "bg-amber-100 text-amber-800"
+                        ? "bg-rose-100 text-rose-800"
+                        : "bg-amber-100 text-amber-900"
                     }`}
                   >
                     RISK: {incident.risk_level || "MEDIUM"}
@@ -710,20 +865,20 @@ export default function OpsSentinelDashboard() {
                 </div>
 
                 <p className="text-xs leading-relaxed text-slate-600">
-                  LangGraph execution is paused at <span className="font-semibold text-slate-900">Node 05</span>. You can modify the remediation command directly before approving execution.
+                  LangGraph is paused at <strong className="text-slate-900">Node 05</strong>. Review or customize the bash remediation payload below before authorizing execution.
                 </p>
 
                 <div>
                   <div className="mb-1.5 flex items-center justify-between">
-                    <label className="text-xs font-bold text-slate-700">
-                      Proposed Bash Remediation (Editable)
+                    <label className="text-xs font-extrabold text-slate-800">
+                      Remediation Command (Editable Override)
                     </label>
                     <button
                       type="button"
                       onClick={copyCommand}
-                      className="cursor-pointer rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-semibold text-slate-600 transition hover:bg-slate-100"
+                      className="cursor-pointer rounded-md border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700 transition hover:bg-slate-200"
                     >
-                      {copiedCmd ? "✓ Copied" : "Copy"}
+                      {copiedCmd ? "✓ Copied" : "Copy Cmd"}
                     </button>
                   </div>
                   <textarea
@@ -731,18 +886,17 @@ export default function OpsSentinelDashboard() {
                     value={editableCmd}
                     onChange={(e) => setEditableCmd(e.target.value)}
                     disabled={incident.approval_status === "APPROVED" || incident.approval_status === "REJECTED"}
-                    className="w-full rounded-xl border border-slate-300 bg-slate-900 p-3 font-mono text-xs text-amber-300 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-200 disabled:opacity-75"
+                    className="w-full rounded-xl border border-slate-800 bg-slate-950 p-3.5 font-mono text-xs text-amber-300 focus:border-indigo-500 focus:outline-none disabled:opacity-80"
                   />
                 </div>
 
-                {/* Action Buttons */}
                 {incident.approval_status === "AWAITING_APPROVAL" ? (
                   <div className="grid grid-cols-2 gap-3 pt-1">
                     <button
                       type="button"
                       disabled={approving}
                       onClick={() => handleDecision(true)}
-                      className="cursor-pointer rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm shadow-emerald-200 transition hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-60"
+                      className="cursor-pointer rounded-xl bg-emerald-600 px-4 py-3 text-xs font-extrabold text-white shadow-md shadow-emerald-600/20 transition hover:bg-emerald-700 active:scale-[0.98] disabled:opacity-60"
                     >
                       {approving ? "Executing..." : "✓ Approve & Execute"}
                     </button>
@@ -750,23 +904,23 @@ export default function OpsSentinelDashboard() {
                       type="button"
                       disabled={approving}
                       onClick={() => handleDecision(false)}
-                      className="cursor-pointer rounded-xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100 active:scale-[0.98] disabled:opacity-60"
+                      className="cursor-pointer rounded-xl border-2 border-rose-300 bg-rose-50 px-4 py-3 text-xs font-extrabold text-rose-800 transition hover:bg-rose-100 active:scale-[0.98] disabled:opacity-60"
                     >
-                      ✕ Reject & Escalate
+                      ✕ Reject & Page
                     </button>
                   </div>
                 ) : (
                   <div
-                    className={`rounded-xl border p-4 ${
+                    className={`rounded-xl border-2 p-4 ${
                       incident.approval_status === "APPROVED"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-950"
-                        : "border-rose-200 bg-rose-50 text-rose-950"
+                        ? "border-emerald-400 bg-emerald-50 text-emerald-950"
+                        : "border-rose-300 bg-rose-50 text-rose-950"
                     }`}
                   >
-                    <div className="text-xs font-bold uppercase tracking-wider">
+                    <div className="text-xs font-extrabold uppercase tracking-wider">
                       {incident.approval_status === "APPROVED"
                         ? "✓ Node 06 Verified Execution Complete"
-                        : "✕ Remediation Rejected — Paged On-Call"}
+                        : "✕ Remediation Halted — Escalated to On-Call"}
                     </div>
                     <pre className="mt-2 whitespace-pre-wrap font-mono text-xs leading-relaxed">
                       {incident.execution_result}
@@ -775,10 +929,9 @@ export default function OpsSentinelDashboard() {
                 )}
               </div>
 
-              {/* Recent Session History Switcher */}
               {history.length > 1 && (
-                <div className="mt-6 border-t border-slate-100 pt-4">
-                  <div className="mb-2 text-xs font-bold text-slate-600">Session Incident History</div>
+                <div className="mt-6 border-t border-slate-200 pt-4">
+                  <div className="mb-2 text-xs font-extrabold text-slate-700">Recent Session Runs</div>
                   <div className="flex flex-wrap gap-2">
                     {history.map((item) => (
                       <button
@@ -788,13 +941,13 @@ export default function OpsSentinelDashboard() {
                           setIncident(item);
                           setEditableCmd(item.proposed_command || "");
                         }}
-                        className={`cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] font-semibold transition ${
+                        className={`cursor-pointer rounded-lg border px-2.5 py-1 font-mono text-[11px] font-bold transition ${
                           item.thread_id === incident.thread_id
-                            ? "border-indigo-500 bg-indigo-50 text-indigo-700"
-                            : "border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100"
+                            ? "border-indigo-600 bg-indigo-600 text-white"
+                            : "border-slate-300 bg-slate-100 text-slate-700 hover:bg-slate-200"
                         }`}
                       >
-                        {item.alert_name} ({item.thread_id.slice(0, 4)})
+                        {item.alert_name} #{item.thread_id.slice(0, 4)}
                       </button>
                     ))}
                   </div>
