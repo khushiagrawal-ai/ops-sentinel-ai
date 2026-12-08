@@ -223,8 +223,8 @@ class AlertTriggerRequest(BaseModel):
     alert_name: str
     severity: str = "CRITICAL"
     host: str = "prod-rhel-ec2-01"
-    summary: str
-
+    summary: str = ""
+    logs: str = ""
 
 class ApprovalRequest(BaseModel):
     thread_id: str
@@ -244,7 +244,7 @@ def trigger_incident(req: AlertTriggerRequest):
         "alert_name": req.alert_name,
         "severity": req.severity,
         "host": req.host,
-        "summary": req.summary,
+        "summary": req.summary or req.logs,
         "matched_runbook": None,
         "diagnostic_cmd": "",
         "log_output": "",
