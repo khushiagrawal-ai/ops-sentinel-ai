@@ -1,0 +1,38 @@
+[
+  {
+    "id": 1,
+    "title": "Nginx 502 Bad Gateway / Upstream Connection Refused",
+    "symptoms": "HTTP 502 errors, connect() failed (111: Connection refused) while connecting to upstream, backend gunicorn/flask service down",
+    "diagnostic_cmd": "systemctl status nginx && journalctl -u ml-inference.service -n 20 --no-pager",
+    "mock_log_output": "● nginx.service - The nginx HTTP and reverse proxy server (active)\nDec 08 15:42:10 prod-rhel-01 nginx[2143]: [error] connect() failed (111: Connection refused) while connecting to upstream, client: 10.0.1.45, upstream: \"http://127.0.0.1:8000/predict\"\n● ml-inference.service - failed (Result: exit-code) since 2m ago.",
+    "remediation_cmd": "sudo systemctl restart ml-inference.service && sudo nginx -t && sudo systemctl reload nginx",
+    "risk_level": "LOW"
+  },
+  {
+    "id": 2,
+    "title": "Root Partition Disk Usage Critical (>92%)",
+    "symptoms": "NodeFilesystemAlmostOutOfSpace, /var/log bloated, Docker overlay2 consuming disk space, no space left on device",
+    "diagnostic_cmd": "df -h / && du -sh /var/log/* | sort -hr | head -n 5",
+    "mock_log_output": "Filesystem      Size  Used Avail Use% Mounted on\n/dev/nvme0n1p1   50G   47G  3.0G  94% /\n28G\t/var/log/journal\n9.4G\t/var/lib/docker/overlay2",
+    "remediation_cmd": "sudo journalctl --vacuum-time=3d && docker system prune -f",
+    "risk_level": "MEDIUM"
+  },
+  {
+    "id": 3,
+    "title": "High CPU Load / Runaway Worker Process on RHEL",
+    "symptoms": "HighHostCPUUsage, load average > 8.0, python worker stuck in tight loop, API latency spike",
+    "diagnostic_cmd": "uptime && ps -eo pid,ppid,cmd,%mem,%cpu --sort=-%cpu | head -n 6",
+    "mock_log_output": "15:45:01 up 42 days, 3 users, load average: 11.42, 9.85, 7.10\n  PID  PPID CMD                         %MEM %CPU\n 8841  8802 /usr/bin/python3 worker.py  41.2 98.7",
+    "remediation_cmd": "sudo kill -15 8841 && sudo systemctl restart worker-pool.service",
+    "risk_level": "MEDIUM"
+  },
+  {
+    "id": 4,
+    "title": "Docker Container OOMKilled (Exit Code 137)",
+    "symptoms": "ContainerKilledOOM, exit code 137, memory cgroup out of memory, vector index load spike",
+    "diagnostic_cmd": "dmesg -T | grep -i -E 'oom|killed process' | tail -n 5 && docker ps -a --filter status=exited",
+    "mock_log_output": "[Tue Dec  8 15:40:12 2026] Memory cgroup out of memory: Killed process 14209 (uvicorn) total-vm:4891200kB, anon-rss:4120500kB\nCONTAINER ID   IMAGE              STATUS                      NAMES\n9f3a2c1b8d4e   autodeploy-ml:v2   Exited (137) 1 minute ago   ml-api",
+    "remediation_cmd": "docker update --memory=6g --memory-swap=6g ml-api && docker start ml-api",
+    "risk_level": "LOW"
+  }
+]
