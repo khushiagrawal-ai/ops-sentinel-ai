@@ -110,6 +110,7 @@ export default function OpsSentinelDashboard() {
           alert_name: payload.alert_name,
           host: payload.host,
           severity: payload.severity,
+          summary: payload.logs,
           logs: payload.logs,
         }),
       });
