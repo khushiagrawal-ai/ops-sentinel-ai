@@ -1,3 +1,4 @@
+﻿
 "use client";
 
 import React, { useState } from "react";
@@ -94,7 +95,6 @@ export default function MaterialOpsDashboard() {
   const [editableCmd, setEditableCmd] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
 
-  // Custom log inputs
   const [customAlertName, setCustomAlertName] = useState("SystemdServiceCrashLoop");
   const [customHost, setCustomHost] = useState("prod-rhel-ec2-04");
   const [customSeverity, setCustomSeverity] = useState<"CRITICAL" | "WARNING">("CRITICAL");
@@ -189,7 +189,7 @@ export default function MaterialOpsDashboard() {
 
   return (
     <div style={{ display: "flex", minHeight: "100vh", backgroundColor: "#eeeeee", color: "#3c4858" }}>
-      {/* DARK CHARCOAL LEFT SIDEBAR (Material Dashboard Style) */}
+      {/* DARK CHARCOAL LEFT SIDEBAR */}
       <aside
         style={{
           width: "260px",
@@ -204,7 +204,6 @@ export default function MaterialOpsDashboard() {
         }}
       >
         <div>
-          {/* Brand Logo Header */}
           <div
             style={{
               padding: "22px 24px",
@@ -236,7 +235,6 @@ export default function MaterialOpsDashboard() {
             </div>
           </div>
 
-          {/* Sidebar Navigation Items */}
           <nav style={{ padding: "18px 14px", display: "flex", flexDirection: "column", gap: "8px" }}>
             {[
               { id: "dashboard", label: "Dashboard", icon: "⊞" },
@@ -275,7 +273,6 @@ export default function MaterialOpsDashboard() {
           </nav>
         </div>
 
-        {/* Bottom Agent Status Pill */}
         <div style={{ padding: "16px" }}>
           <div
             style={{
@@ -296,7 +293,6 @@ export default function MaterialOpsDashboard() {
 
       {/* MAIN LIGHT CONTENT CANVAS */}
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
-        {/* Top Navbar */}
         <header
           style={{
             padding: "16px 30px",
@@ -390,9 +386,8 @@ export default function MaterialOpsDashboard() {
           </div>
         </header>
 
-        {/* Main Workspace Container */}
         <main style={{ padding: "16px 30px 40px", display: "flex", flexDirection: "column", gap: "34px" }}>
-          {/* ROW 1: 4 MATERIAL KPI STAT CARDS WITH FLOATING GRADIENT ICON BOXES */}
+          {/* ROW 1: 4 KPI STAT CARDS */}
           <div
             style={{
               display: "grid",
@@ -401,7 +396,6 @@ export default function MaterialOpsDashboard() {
               marginTop: "12px",
             }}
           >
-            {/* Card 1: Orange - Root Volume */}
             <div
               style={{
                 backgroundColor: "#ffffff",
@@ -450,7 +444,6 @@ export default function MaterialOpsDashboard() {
               </div>
             </div>
 
-            {/* Card 2: Green - MTTD Speed */}
             <div
               style={{
                 backgroundColor: "#ffffff",
@@ -496,7 +489,6 @@ export default function MaterialOpsDashboard() {
               </div>
             </div>
 
-            {/* Card 3: Red - Resolved Incidents */}
             <div
               style={{
                 backgroundColor: "#ffffff",
@@ -544,7 +536,6 @@ export default function MaterialOpsDashboard() {
               </div>
             </div>
 
-            {/* Card 4: Cyan - Active LangGraph Nodes */}
             <div
               style={{
                 backgroundColor: "#ffffff",
@@ -593,7 +584,7 @@ export default function MaterialOpsDashboard() {
             </div>
           </div>
 
-          {/* ROW 2: 3 FLOATING COLORED CHART CARDS (Green Line, Orange Bar, Red Spike) */}
+          {/* ROW 2: 3 FLOATING CHART CARDS */}
           <div
             style={{
               display: "grid",
@@ -602,7 +593,6 @@ export default function MaterialOpsDashboard() {
               marginTop: "10px",
             }}
           >
-            {/* Green Chart Card */}
             <div
               style={{
                 backgroundColor: "#ffffff",
@@ -662,7 +652,6 @@ export default function MaterialOpsDashboard() {
               </div>
             </div>
 
-            {/* Orange Bar Chart Card */}
             <div
               style={{
                 backgroundColor: "#ffffff",
@@ -701,7 +690,7 @@ export default function MaterialOpsDashboard() {
                 Qdrant Runbook Vector Hits
               </div>
               <div style={{ fontSize: "12px", color: "#999999", marginTop: "4px" }}>
-                Cosine similarity > 0.89 across 12 SOP classes
+                Cosine similarity {'>'} 0.89 across 12 SOP classes
               </div>
               <div
                 style={{
@@ -716,7 +705,6 @@ export default function MaterialOpsDashboard() {
               </div>
             </div>
 
-            {/* Red Spike Chart Card */}
             <div
               style={{
                 backgroundColor: "#ffffff",
@@ -781,7 +769,7 @@ export default function MaterialOpsDashboard() {
             </div>
           </div>
 
-          {/* ROW 3: FLOATING PURPLE HEADER CARD (Interactive Alert Triggers) + FLOATING ORANGE HEADER CARD (LangGraph DAG & HITL) */}
+          {/* ROW 3: PURPLE INCIDENT QUEUE & ORANGE LANGGRAPH PIPELINE */}
           <div
             style={{
               display: "grid",
@@ -790,7 +778,7 @@ export default function MaterialOpsDashboard() {
               marginTop: "10px",
             }}
           >
-            {/* LEFT CARD: PURPLE HEADER BANNER — INCIDENT SIMULATOR & CUSTOM LOGS */}
+            {/* LEFT CARD: PURPLE HEADER */}
             <div
               style={{
                 backgroundColor: "#ffffff",
@@ -799,7 +787,6 @@ export default function MaterialOpsDashboard() {
                 boxShadow: "0 1px 4px 0 rgba(0,0,0,0.14)",
               }}
             >
-              {/* Floating Purple Header */}
               <div
                 style={{
                   marginTop: "-32px",
@@ -847,7 +834,7 @@ export default function MaterialOpsDashboard() {
                       cursor: "pointer",
                     }}
                   >
-                    </> CUSTOM LOG
+                    ⚡ CUSTOM LOG
                   </button>
                 </div>
               </div>
@@ -986,7 +973,11 @@ export default function MaterialOpsDashboard() {
                           <div>
                             <div style={{ fontSize: "13px", fontWeight: 500, color: "#3c4858" }}>{alert.title}</div>
                             <div style={{ fontSize: "11px", color: "#999999", marginTop: "2px" }}>
-                              {alert.host} • <strong style={{ color: alert.severity === "CRITICAL" ? "#e53935" : "#fb8c00" }}>{alert.severity}</strong> • {alert.metric}
+                              {alert.host} •{" "}
+                              <strong style={{ color: alert.severity === "CRITICAL" ? "#e53935" : "#fb8c00" }}>
+                                {alert.severity}
+                              </strong>{" "}
+                              • {alert.metric}
                             </div>
                           </div>
                         </div>
@@ -1032,7 +1023,7 @@ export default function MaterialOpsDashboard() {
               )}
             </div>
 
-            {/* RIGHT CARD: ORANGE HEADER BANNER — 6-NODE LANGGRAPH STATE & HITL WORKBENCH */}
+            {/* RIGHT CARD: ORANGE HEADER */}
             <div
               style={{
                 backgroundColor: "#ffffff",
@@ -1041,7 +1032,6 @@ export default function MaterialOpsDashboard() {
                 boxShadow: "0 1px 4px 0 rgba(0,0,0,0.14)",
               }}
             >
-              {/* Floating Orange Header */}
               <div
                 style={{
                   marginTop: "-32px",
@@ -1060,7 +1050,6 @@ export default function MaterialOpsDashboard() {
                 </div>
               </div>
 
-              {/* Clickable 6-Node Table */}
               <div style={{ marginTop: "16px", overflowX: "auto" }}>
                 <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "12px" }}>
                   <thead>
@@ -1135,7 +1124,6 @@ export default function MaterialOpsDashboard() {
                 </table>
               </div>
 
-              {/* Active Incident RCA & Interactive HITL Approval Controls */}
               {incident && (
                 <div style={{ marginTop: "18px", display: "flex", flexDirection: "column", gap: "12px" }}>
                   <div
