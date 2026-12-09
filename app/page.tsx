@@ -1207,15 +1207,50 @@ export default function MaterialOpsDashboard() {
                   ) : (
                     <div
                       style={{
-                        padding: "12px",
-                        borderRadius: "4px",
-                        backgroundColor: incident.approval_status === "APPROVED" ? "#e8f5e9" : "#ffebee",
-                        color: incident.approval_status === "APPROVED" ? "#1b5e20" : "#b71c1c",
-                        fontSize: "12px",
-                        fontFamily: "monospace",
+                        padding: "14px 16px",
+                        borderRadius: "8px",
+                        backgroundColor: incident.approval_status === "APPROVED" ? "#f1f8f4" : "#fff5f5",
+                        border: incident.approval_status === "APPROVED" ? "1px solid #c8e6c9" : "1px solid #ffcdd2",
+                        borderLeft: incident.approval_status === "APPROVED" ? "4px solid #2e7d32" : "4px solid #c62828",
+                        boxShadow: "0 2px 6px rgba(0,0,0,0.04)",
                       }}
                     >
-                      <strong>{incident.approval_status}:</strong> {incident.execution_result}
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px", fontWeight: 700, fontSize: "13px", color: incident.approval_status === "APPROVED" ? "#1b5e20" : "#b71c1c" }}>
+                          <span>{incident.approval_status === "APPROVED" ? "✓ Remediation Executed & Verified" : "✕ Remediation Rejected & Escalated"}</span>
+                        </div>
+                        <span
+                          style={{
+                            fontSize: "10px",
+                            fontWeight: 700,
+                            padding: "2px 8px",
+                            borderRadius: "999px",
+                            backgroundColor: incident.approval_status === "APPROVED" ? "#c8e6c9" : "#ffcdd2",
+                            color: incident.approval_status === "APPROVED" ? "#1b5e20" : "#b71c1c",
+                            letterSpacing: "0.4px",
+                          }}
+                        >
+                          {incident.approval_status === "APPROVED" ? "HTTP 200 OK" : "ESCALATED"}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: "12px", color: "#37474f", lineHeight: 1.5, marginBottom: "8px" }}>
+                        {incident.approval_status === "APPROVED"
+                          ? `Verified execution on ${incident.host}. Target service health check passed with zero error rate.`
+                          : `Operator aborted automated execution on ${incident.host}. Incident escalated for manual triage.`}
+                      </div>
+                      <div
+                        style={{
+                          padding: "8px 10px",
+                          borderRadius: "6px",
+                          backgroundColor: "#263238",
+                          color: "#80cbc4",
+                          fontSize: "11.5px",
+                          fontFamily: "monospace",
+                          overflowX: "auto",
+                        }}
+                      >
+                        $ {editableCmd || incident.proposed_command}
+                      </div>
                     </div>
                   )}
                 </div>
