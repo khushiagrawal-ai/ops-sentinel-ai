@@ -132,7 +132,7 @@ export default function MaterialOpsDashboard() {
       }
 
       const data = await res.json();
-      const state: IncidentState = data.state || data;
+      const state: IncidentState = { ...(data.state || data), thread_id: data.thread_id || (data.state || data).thread_id };
       setIncident(state);
       setEditableCmd(state.proposed_command || "");
       setSelectedNodeId(5);
@@ -167,7 +167,7 @@ export default function MaterialOpsDashboard() {
       }
 
       const data = await res.json();
-      const updated: IncidentState = data.state || data;
+      const updated: IncidentState = { ...incident, ...(data.state || data), thread_id: data.thread_id || (data.state || data).thread_id || incident.thread_id };
       setIncident(updated);
       setSelectedNodeId(6);
       setHistory((prev) => prev.map((item) => (item.thread_id === updated.thread_id ? updated : item)));
@@ -1244,3 +1244,5 @@ export default function MaterialOpsDashboard() {
     </div>
   );
 }
+
+
