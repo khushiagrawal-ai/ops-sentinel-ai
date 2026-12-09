@@ -1163,7 +1163,7 @@ export default function MaterialOpsDashboard() {
                     />
                   </div>
 
-                  {incident.approval_status === "AWAITING_APPROVAL" ? (
+                  {(incident.approval_status === "AWAITING_APPROVAL" || incident.approval_status === "PENDING_APPROVAL") ? (
                     <div style={{ display: "flex", gap: "10px" }}>
                       <button
                         type="button"
