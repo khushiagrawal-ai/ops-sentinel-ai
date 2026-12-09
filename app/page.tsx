@@ -1045,7 +1045,7 @@ export default function MaterialOpsDashboard() {
                 <div style={{ fontSize: "15px", fontWeight: 500 }}>LangGraph Execution Pipeline & HITL Gate</div>
                 <div style={{ fontSize: "12px", opacity: 0.9, marginTop: "2px" }}>
                   {incident
-                    ? `Active Thread ${incident.thread_id.slice(0, 8)} on ${incident.host}`
+                    ? `Active Thread ${(incident.thread_id?.slice(0, 8) || 'PENDING')} on ${incident.host}`
                     : "Click any alert on the left to watch all 6 nodes execute"}
                 </div>
               </div>
