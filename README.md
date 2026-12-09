@@ -24,7 +24,8 @@ An AI-powered Site Reliability Engineering (SRE) dashboard that streamlines inci
  
 ## Screenshots
  
-![Dashboard](docs/ops-sentinel-dashboard.png)
+<img width="1892" height="916" alt="image" src="https://github.com/user-attachments/assets/73124599-47db-4ffa-ad40-d8b6a1ce9bfd" />
+
  
 ## Key Features
  
